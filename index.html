@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Musée Alba — Nothing is set in stone</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Inter:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #080808; color: #f4f1ea;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      touch-action: none; user-select: none; -webkit-user-select: none;
+    }
+    #canvas-container {
+      position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1;
+      background: radial-gradient(circle at 50% 48%, rgba(44, 36, 26, 0.28) 0%, #080808 62%);
+      touch-action: none; user-select: none; -webkit-user-select: none;
+      cursor: grab;
+    }
+    #canvas-container.grabbing { cursor: grabbing; }
+    .ui-overlay {
+      position: fixed; inset: 0; width: 100%; max-width: 100vw; height: 100%;
+      padding: clamp(20px, 3.5vw, 48px);
+      display: flex; flex-direction: column; justify-content: space-between;
+      pointer-events: none; z-index: 10;
+    }
+    .navbar { display: flex; justify-content: space-between; align-items: center; width: 100%; }
+    .brand {
+      font-family: 'Cormorant Garamond', Georgia, serif;
+      font-size: clamp(20px, 2.1vw, 28px); font-weight: 400;
+      color: #f4f1ea; pointer-events: auto; text-decoration: none;
+    }
+    .nav-links { display: flex; align-items: center; gap: clamp(14px, 2.2vw, 34px); }
+    .nav-links a {
+      font-size: clamp(12px, 1.05vw, 14px); color: #8e8a82;
+      text-decoration: none; pointer-events: auto; transition: color 0.2s ease;
+    }
+    .nav-links a:hover, .nav-links a.active { color: #f4f1ea; font-weight: 500; }
+    .bottom-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; width: 100%; }
+    .headline {
+      margin: 0; font-family: 'Cormorant Garamond', Georgia, serif;
+      font-size: clamp(34px, 5.2vw, 72px); font-weight: 400; line-height: 0.94; color: #f4f1ea;
+    }
+    .headline em { font-style: italic; }
+    .caption {
+      margin: 0; max-width: 240px; text-align: right;
+      font-size: clamp(11px, 1.05vw, 13px); line-height: 1.45; color: #8e8a82;
+    }
+    #drop-hint {
+      position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      z-index: 20; padding: 14px 22px; border: 1px dashed rgba(244, 241, 234, 0.25);
+      border-radius: 10px; background: rgba(14, 14, 14, 0.85); color: #c2b097;
+      font-size: 13px; text-align: center; pointer-events: auto; cursor: pointer; display: none;
+    }
+    @media (max-width: 640px) {
+      .navbar { gap: 12px; }
+      .brand { font-size: 20px; white-space: nowrap; }
+      .nav-links { gap: 12px; }
+      .nav-links a { font-size: 11px; }
+      .bottom-row {
+        flex-direction: column; align-items: flex-start; gap: 10px;
+        padding-bottom: max(24px, env(safe-area-inset-bottom));
+      }
+      .caption { text-align: left; max-width: 260px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div class="ui-overlay">
+    <header class="navbar">
+      <a href="#" class="brand">Musée Alba</a>
+      <nav class="nav-links">
+        <a href="#">Collection</a><a href="#">Visit</a><a href="#">Journal</a><a href="#" class="active">Tickets</a>
+      </nav>
+    </header>
+    <footer class="bottom-row">
+      <h1 class="headline">Nothing is<br />set in <em>stone</em></h1>
+      <p class="caption">90,000 points of light. Move through her and watch her come back.</p>
+    </footer>
+  </div>
+  <label id="drop-hint">
+    Place <strong>statue.glb</strong> next to index.html, or click / drag &amp; drop any <code>.glb</code> bust here
+    <input id="glb-input" type="file" accept=".glb,.gltf" hidden />
+  </label>
+  <script type="importmap">
+    { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/" } }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { MeshSurfaceSampler } from 'three/addons/math/MeshSurfaceSampler.js';
+
+    const PARTICLE_COUNT = window.innerWidth < 768 ? 180000 : 450000;
+    const AMBIENT_COUNT = 26000;
+    const container = document.getElementById('canvas-container');
+    const dropHint = document.getElementById('drop-hint');
+    const glbInput = document.getElementById('glb-input');
+
+    const getPixelRatio = () => Math.min(window.devicePixelRatio, window.innerWidth < 768 ? 1.75 : 2);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer.localClippingEnabled = true;
+    container.appendChild(renderer.domElement);
+
+    const bustGroup = new THREE.Group();
+    scene.add(bustGroup);
+
+    let pointsMesh = null, occluderGroup = null, occluderMaterial = null;
+    let basePositions = null, velocities = null, seeds = null, posAttr = null;
+    let ambientPointsMesh = null, ambientOriginPos = null, ambientLife = null, ambientSpeed = null, ambientSeeds = null, ambientStrands = null;
+    let ambientPosAttr = null, ambientAlphaAttr = null, ambientCount = 0;
+    const localClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.8);
+    const worldClipPlane = new THREE.Plane();
+    const raycaster = new THREE.Raycaster(), pointerNDC = new THREE.Vector2(0, 0);
+    const zPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+    const mouseWorld = new THREE.Vector3(999, 999, 0), prevMouseWorld = new THREE.Vector3(999, 999, 0), mouseVel = new THREE.Vector3();
+    const localMouse = new THREE.Vector3(), localMouseVel = new THREE.Vector3(), invQuat = new THREE.Quaternion();
+    let pointerActive = false, isDragging = false, dragLastX = 0, dragLastY = 0;
+    let targetRotX = 0, targetRotY = 0, currentRotX = 0, currentRotY = 0;
+
+    function updateLayout() {
+      const aspect = window.innerWidth / window.innerHeight;
+      const pr = getPixelRatio();
+      camera.aspect = aspect;
+      camera.position.z = aspect < 0.75 ? 5.4 : aspect < 1.0 ? 4.8 : 4.2;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(pr);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      if (pointsMesh) pointsMesh.material.uniforms.uPixelRatio.value = pr;
+      if (ambientPointsMesh) ambientPointsMesh.material.uniforms.uPixelRatio.value = pr;
+      bustGroup.position.y = aspect < 0.85 ? 0.18 : -0.12;
+    }
+    updateLayout();
+
+    function smoothstep(edge0, edge1, x) {
+      const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+      return t * t * (3 - 2 * t);
+    }
+
+    const vertexShader = `
+      attribute vec3 aNormal; attribute vec3 aBasePos; attribute float aSeed; uniform float uPixelRatio;
+      varying float vLight; varying float vSeed; varying float vDisp;
+      void main() {
+        vSeed = aSeed;
+        vDisp = clamp(length(position - aBasePos) * 4.5, 0.0, 1.0);
+        float diff = max(dot(normalize(aNormal), normalize(vec3(0.45, 0.55, 0.7))), 0.0);
+        vLight = 0.28 + diff * 0.72;
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp((2.8 * uPixelRatio) / -mvPosition.z, 1.5, 3.2);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `;
+    const fragmentShader = `
+      varying float vLight; varying float vSeed; varying float vDisp;
+      void main() {
+        float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard;
+        float alpha = min(1.0, smoothstep(0.5, 0.15, d) * 0.92 + vDisp * 0.12);
+        vec3 s = vec3(0.180, 0.145, 0.110), m = vec3(0.839, 0.780, 0.698), h = vec3(1.000, 0.976, 0.941);
+        float t = clamp(vLight + (vSeed - 0.5) * 0.08, 0.0, 1.0);
+        vec3 col = t < 0.55 ? mix(s, m, t / 0.55) : mix(m, h, (t - 0.55) / 0.45);
+        col = mix(col, vec3(1.000, 0.973, 0.922), vDisp * 0.85);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `;
+    const ambientVertexShader = `
+      attribute vec3 aNormal; attribute float aSeed; attribute float aAlpha; uniform float uPixelRatio;
+      varying float vSeed; varying float vAlpha;
+      void main() {
+        vSeed = aSeed; vAlpha = aAlpha;
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        float isSpark = step(0.80, aSeed);
+        float baseSize = mix(
+          mix(0.7, 1.4, clamp(aSeed / 0.80, 0.0, 1.0)),
+          mix(1.8, 2.6, clamp((aSeed - 0.80) / 0.20, 0.0, 1.0)),
+          isSpark
+        );
+        float minSize = mix(0.7, 1.8, isSpark);
+        float maxSize = mix(1.4, 2.6, isSpark);
+        gl_PointSize = clamp((baseSize * uPixelRatio * 3.5) / -mvPosition.z, minSize, maxSize);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `;
+    const ambientFragmentShader = `
+      varying float vSeed; varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard;
+        float alpha = smoothstep(0.5, 0.15, d);
+        float isSpark = step(0.80, vSeed);
+        vec3 mistCol = mix(vec3(0.761, 0.690, 0.592), vec3(0.980, 0.949, 0.894), clamp(vSeed / 0.80, 0.0, 1.0));
+        vec3 col = mix(mistCol, vec3(1.000, 0.965, 0.898), isSpark);
+        float baseAlpha = mix(0.35, 0.75, isSpark);
+        gl_FragColor = vec4(col, alpha * vAlpha * baseAlpha);
+      }
+    `;
+
+    function buildParticlesFromScene(root) {
+      const meshes = [];
+      root.updateMatrixWorld(true);
+      root.traverse((c) => { if (c.isMesh && c.geometry) meshes.push(c); });
+      if (!meshes.length) return;
+
+      const box = new THREE.Box3().setFromObject(root), size = new THREE.Vector3(), center = new THREE.Vector3();
+      box.getSize(size); box.getCenter(center);
+      const visibleHeight = 2 * 4.2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+      const bustScale = 1.38;
+      const scale = (visibleHeight * 0.62 * bustScale) / (size.y || Math.max(size.x, size.z));
+      const clipY = -0.58 * bustScale;
+      localClipPlane.set(new THREE.Vector3(0, 1, 0), -clipY);
+
+      const positions = new Float32Array(PARTICLE_COUNT * 3);
+      basePositions = new Float32Array(PARTICLE_COUNT * 3);
+      velocities = new Float32Array(PARTICLE_COUNT * 3);
+      const normals = new Float32Array(PARTICLE_COUNT * 3), seedAttr = new Float32Array(PARTICLE_COUNT);
+      seeds = new Float32Array(PARTICLE_COUNT * 3);
+
+      const samplers = meshes.map((m) => new MeshSurfaceSampler(m).build());
+      const tempPos = new THREE.Vector3(), tempNorm = new THREE.Vector3(), normalMat = new THREE.Matrix3();
+
+      let i = 0, attempts = 0;
+      const maxAttempts = PARTICLE_COUNT * 20;
+      while (i < PARTICLE_COUNT && attempts < maxAttempts) {
+        attempts++;
+        const idx = attempts % samplers.length, mesh = meshes[idx];
+        samplers[idx].sample(tempPos, tempNorm);
+        tempPos.applyMatrix4(mesh.matrixWorld).sub(center).multiplyScalar(scale);
+        if (tempPos.y < clipY) continue;
+        normalMat.getNormalMatrix(mesh.matrixWorld);
+        tempNorm.applyMatrix3(normalMat).normalize();
+
+        const i3 = i * 3;
+        positions[i3] = basePositions[i3] = tempPos.x;
+        positions[i3 + 1] = basePositions[i3 + 1] = tempPos.y;
+        positions[i3 + 2] = basePositions[i3 + 2] = tempPos.z;
+        normals[i3] = tempNorm.x; normals[i3 + 1] = tempNorm.y; normals[i3 + 2] = tempNorm.z;
+        seeds[i3] = Math.random(); seeds[i3 + 1] = Math.random(); seeds[i3 + 2] = Math.random();
+        seedAttr[i] = Math.random();
+        i++;
+      }
+
+      const ambientPositions = new Float32Array(AMBIENT_COUNT * 3);
+      ambientOriginPos = new Float32Array(AMBIENT_COUNT * 3);
+      const ambientNormals = new Float32Array(AMBIENT_COUNT * 3);
+      const ambientSeedAttr = new Float32Array(AMBIENT_COUNT);
+      const ambientAlphas = new Float32Array(AMBIENT_COUNT);
+      ambientLife = new Float32Array(AMBIENT_COUNT);
+      ambientSpeed = new Float32Array(AMBIENT_COUNT);
+      ambientSeeds = new Float32Array(AMBIENT_COUNT);
+      ambientStrands = new Uint8Array(AMBIENT_COUNT);
+
+      let a = 0, aAttempts = 0;
+      const maxAmbientAttempts = AMBIENT_COUNT * 100;
+      while (a < AMBIENT_COUNT && aAttempts < maxAmbientAttempts) {
+        aAttempts++;
+        const idx = aAttempts % samplers.length, mesh = meshes[idx];
+        samplers[idx].sample(tempPos, tempNorm);
+        tempPos.applyMatrix4(mesh.matrixWorld).sub(center).multiplyScalar(scale);
+        if (!(tempPos.x > 0.16 && tempPos.y > -0.18 && tempPos.y < 0.44)) continue;
+        normalMat.getNormalMatrix(mesh.matrixWorld);
+        tempNorm.applyMatrix3(normalMat).normalize();
+
+        const a3 = a * 3;
+        ambientOriginPos[a3] = tempPos.x;
+        ambientOriginPos[a3 + 1] = tempPos.y;
+        ambientOriginPos[a3 + 2] = tempPos.z;
+        ambientNormals[a3] = tempNorm.x;
+        ambientNormals[a3 + 1] = tempNorm.y;
+        ambientNormals[a3 + 2] = tempNorm.z;
+
+        const life = Math.random();
+        const speed = 0.0025 + Math.random() * 0.002;
+        const seed = Math.random();
+        const strand = a % 3;
+        ambientLife[a] = life;
+        ambientSpeed[a] = speed;
+        ambientSeeds[a] = seed;
+        ambientStrands[a] = strand;
+        ambientSeedAttr[a] = seed;
+
+        let px = tempPos.x, py = tempPos.y, pz = tempPos.z;
+        const warmupSteps = Math.floor(life / speed);
+        for (let s = 0; s < warmupSteps; s++) {
+          const nx = px * 2.2 + strand * 1.7;
+          const ny = py * 2.2;
+          const swirl = Math.sin(nx * 1.9 + Math.cos(ny * 2.1));
+          px += (0.0038 + Math.cos(ny * 2.4 + swirl) * 0.0028) + (seed - 0.5) * 0.0006;
+          py += (0.0011 + Math.sin(nx * 2.5 + swirl) * 0.0036) + (strand - 1) * 0.0005 + (seed - 0.5) * 0.0006;
+          pz += Math.cos(nx * 1.6 - ny * 1.8) * 0.0024 + (seed - 0.5) * 0.0006;
+          if (px > tempPos.x + 1.05) {
+            px = tempPos.x; py = tempPos.y; pz = tempPos.z;
+          }
+        }
+        ambientPositions[a3] = px;
+        ambientPositions[a3 + 1] = py;
+        ambientPositions[a3 + 2] = pz;
+        ambientAlphas[a] = smoothstep(0.0, 0.15, life) * (1.0 - smoothstep(0.35, 1.0, life));
+        a++;
+      }
+      ambientCount = a;
+
+      if (occluderGroup) {
+        bustGroup.remove(occluderGroup);
+        occluderGroup.traverse((c) => {
+          if (c.isMesh) {
+            c.geometry?.dispose();
+            if (Array.isArray(c.material)) c.material.forEach((mat) => mat.dispose());
+            else c.material?.dispose();
+          }
+        });
+      }
+      bustGroup.updateMatrixWorld(true);
+      worldClipPlane.copy(localClipPlane).applyMatrix4(bustGroup.matrixWorld);
+      occluderMaterial = new THREE.MeshBasicMaterial({
+        colorWrite: false, depthWrite: true,
+        clippingPlanes: [worldClipPlane]
+      });
+      meshes.forEach((m) => {
+        if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
+        else m.material?.dispose();
+        m.material = occluderMaterial;
+      });
+      occluderGroup = new THREE.Group();
+      occluderGroup.add(root);
+      const occluderScale = scale * 0.95;
+      occluderGroup.scale.setScalar(occluderScale);
+      occluderGroup.position.set(-center.x * occluderScale, -center.y * occluderScale, -center.z * occluderScale);
+      occluderGroup.renderOrder = -1;
+      bustGroup.add(occluderGroup);
+
+      if (pointsMesh) { bustGroup.remove(pointsMesh); pointsMesh.geometry.dispose(); pointsMesh.material.dispose(); }
+      const geometry = new THREE.BufferGeometry();
+      posAttr = new THREE.BufferAttribute(positions, 3);
+      geometry.setAttribute('position', posAttr);
+      geometry.setAttribute('aBasePos', new THREE.BufferAttribute(basePositions, 3));
+      geometry.setAttribute('aNormal', new THREE.BufferAttribute(normals, 3));
+      geometry.setAttribute('aSeed', new THREE.BufferAttribute(seedAttr, 1));
+      pointsMesh = new THREE.Points(geometry, new THREE.ShaderMaterial({
+        vertexShader, fragmentShader,
+        uniforms: { uPixelRatio: { value: getPixelRatio() } },
+        transparent: true, depthTest: true, depthWrite: false, blending: THREE.NormalBlending
+      }));
+      bustGroup.add(pointsMesh);
+
+      if (ambientPointsMesh) { bustGroup.remove(ambientPointsMesh); ambientPointsMesh.geometry.dispose(); ambientPointsMesh.material.dispose(); }
+      const ambientGeometry = new THREE.BufferGeometry();
+      ambientPosAttr = new THREE.BufferAttribute(ambientPositions, 3);
+      ambientAlphaAttr = new THREE.BufferAttribute(ambientAlphas, 1);
+      ambientGeometry.setAttribute('position', ambientPosAttr);
+      ambientGeometry.setAttribute('aNormal', new THREE.BufferAttribute(ambientNormals, 3));
+      ambientGeometry.setAttribute('aSeed', new THREE.BufferAttribute(ambientSeedAttr, 1));
+      ambientGeometry.setAttribute('aAlpha', ambientAlphaAttr);
+      ambientGeometry.setDrawRange(0, ambientCount);
+      ambientPointsMesh = new THREE.Points(ambientGeometry, new THREE.ShaderMaterial({
+        vertexShader: ambientVertexShader, fragmentShader: ambientFragmentShader,
+        uniforms: { uPixelRatio: { value: getPixelRatio() } },
+        transparent: true, depthTest: true, depthWrite: false, blending: THREE.NormalBlending
+      }));
+      ambientPointsMesh.frustumCulled = false;
+      bustGroup.add(ambientPointsMesh);
+
+      dropHint.style.display = 'none';
+    }
+
+    const loader = new GLTFLoader();
+    loader.load('./statue.glb', (g) => buildParticlesFromScene(g.scene), undefined, () => { dropHint.style.display = 'block'; });
+    function loadFile(file) { const url = URL.createObjectURL(file); loader.load(url, (g) => { buildParticlesFromScene(g.scene); URL.revokeObjectURL(url); }); }
+    glbInput.addEventListener('change', (e) => { if (e.target.files[0]) loadFile(e.target.files[0]); });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]); });
+
+    function updatePointer(e) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNDC, camera);
+      prevMouseWorld.copy(mouseWorld);
+      raycaster.ray.intersectPlane(zPlane, mouseWorld);
+      if (pointerActive) mouseVel.subVectors(mouseWorld, prevMouseWorld).clampLength(0, 0.25);
+    }
+
+    window.addEventListener('pointerdown', (e) => {
+      updatePointer(e);
+      if (e.pointerType === 'mouse' && e.button === 0) {
+        isDragging = true;
+        dragLastX = e.clientX;
+        dragLastY = e.clientY;
+        container.classList.add('grabbing');
+        pointerActive = false;
+      } else if (e.pointerType === 'touch') {
+        prevMouseWorld.copy(mouseWorld);
+        mouseVel.set(0, 0, 0);
+        pointerActive = true;
+      }
+    });
+    window.addEventListener('pointermove', (e) => {
+      updatePointer(e);
+      if (e.pointerType === 'mouse' && isDragging) {
+        targetRotY += (e.clientX - dragLastX) * 0.006;
+        targetRotX = THREE.MathUtils.clamp(targetRotX + (e.clientY - dragLastY) * 0.005, -0.35, 0.35);
+        dragLastX = e.clientX;
+        dragLastY = e.clientY;
+        pointerActive = false;
+      } else {
+        pointerActive = true;
+      }
+    });
+    function endPointer(e) {
+      isDragging = false;
+      container.classList.remove('grabbing');
+      if (e.pointerType === 'touch' || e.type === 'pointercancel') pointerActive = false;
+    }
+    window.addEventListener('pointerup', endPointer);
+    window.addEventListener('pointercancel', endPointer);
+    window.addEventListener('pointerleave', () => {
+      pointerActive = false;
+      isDragging = false;
+      container.classList.remove('grabbing');
+    });
+    window.addEventListener('resize', updateLayout);
+
+    let time = 0;
+    function animate() {
+      requestAnimationFrame(animate);
+      time += 0.016;
+
+      const parallaxY = !isDragging && pointerActive ? pointerNDC.x * 0.12 : 0;
+      const parallaxX = !isDragging && pointerActive ? -pointerNDC.y * 0.06 : 0;
+      const idleBreathY = !isDragging ? Math.sin(time * 0.35) * 0.025 : 0;
+      const goalRotY = targetRotY + parallaxY + idleBreathY;
+      const goalRotX = THREE.MathUtils.clamp(targetRotX + parallaxX, -0.35, 0.35);
+      currentRotY += (goalRotY - currentRotY) * 0.08;
+      currentRotX += (goalRotX - currentRotX) * 0.08;
+      bustGroup.rotation.set(currentRotX, currentRotY, 0);
+      bustGroup.updateMatrixWorld();
+      if (occluderMaterial) worldClipPlane.copy(localClipPlane).applyMatrix4(bustGroup.matrixWorld);
+
+      if (posAttr && basePositions) {
+        bustGroup.worldToLocal(localMouse.copy(mouseWorld));
+        localMouseVel.copy(mouseVel).applyQuaternion(invQuat.copy(bustGroup.quaternion).invert());
+        const radius = window.innerWidth < 768 ? 0.30 : 0.24, radiusSq = radius * radius;
+        const pos = posAttr.array, mx = localMouse.x, my = localMouse.y;
+        for (let i = 0; i < PARTICLE_COUNT; i++) {
+          const i3 = i * 3;
+          let px = pos[i3], py = pos[i3 + 1], pz = pos[i3 + 2];
+          if (pointerActive && Math.abs(px - mx) < radius && Math.abs(py - my) < radius) {
+            const dx = px - mx, dy = py - my, distSq = dx * dx + dy * dy;
+            if (distSq < radiusSq && distSq > 0.00001) {
+              const dist = Math.sqrt(distSq), f = Math.pow(1 - dist / radius, 2), inv = 1 / dist;
+              velocities[i3] += ((seeds[i3] - 0.5) * 0.09 + dx * inv * 0.012 - dy * 0.015 + Math.sin(py * 12.0 + time * 2.0 + seeds[i3] * 6.28) * 0.014) * f;
+              velocities[i3 + 1] += ((seeds[i3 + 1] - 0.5) * 0.09 + dy * inv * 0.012 + dx * 0.015 + Math.cos(px * 12.0 + time * 2.0 + seeds[i3 + 1] * 6.28) * 0.014) * f;
+              velocities[i3 + 2] += (seeds[i3 + 2] - 0.5) * 0.11 * f;
+            }
+          }
+          const returnRate = 0.008 + seeds[i3] * 0.022;
+          velocities[i3] = (velocities[i3] + (basePositions[i3] - px) * returnRate) * 0.91;
+          velocities[i3 + 1] = (velocities[i3 + 1] + (basePositions[i3 + 1] - py) * returnRate) * 0.91;
+          velocities[i3 + 2] = (velocities[i3 + 2] + (basePositions[i3 + 2] - pz) * returnRate) * 0.91;
+          pos[i3] = px + velocities[i3]; pos[i3 + 1] = py + velocities[i3 + 1]; pos[i3 + 2] = pz + velocities[i3 + 2];
+        }
+        posAttr.needsUpdate = true;
+      }
+
+      if (ambientPosAttr && ambientAlphaAttr && ambientOriginPos) {
+        const aPos = ambientPosAttr.array;
+        const aAlpha = ambientAlphaAttr.array;
+        for (let i = 0; i < ambientCount; i++) {
+          const i3 = i * 3;
+          let life = ambientLife[i] + ambientSpeed[i];
+          let px = aPos[i3], py = aPos[i3 + 1], pz = aPos[i3 + 2];
+          if (life >= 1.0 || px > ambientOriginPos[i3] + 1.05) {
+            life = 0;
+            px = ambientOriginPos[i3];
+            py = ambientOriginPos[i3 + 1];
+            pz = ambientOriginPos[i3 + 2];
+          } else {
+            const seed = ambientSeeds[i];
+            const strand = ambientStrands[i];
+            const nx = px * 2.2 - time * 0.38 + strand * 1.7;
+            const ny = py * 2.2 + time * 0.22;
+            const swirl = Math.sin(nx * 1.9 + Math.cos(ny * 2.1));
+            px += (0.0038 + Math.cos(ny * 2.4 + swirl) * 0.0028) + (seed - 0.5) * 0.0006;
+            py += (0.0011 + Math.sin(nx * 2.5 + swirl) * 0.0036) + (strand - 1) * 0.0005 + (seed - 0.5) * 0.0006;
+            pz += Math.cos(nx * 1.6 - ny * 1.8) * 0.0024 + (seed - 0.5) * 0.0006;
+          }
+          aPos[i3] = px;
+          aPos[i3 + 1] = py;
+          aPos[i3 + 2] = pz;
+          ambientLife[i] = life;
+          aAlpha[i] = smoothstep(0.0, 0.15, life) * (1.0 - smoothstep(0.35, 1.0, life));
+        }
+        ambientPosAttr.needsUpdate = true;
+        ambientAlphaAttr.needsUpdate = true;
+      }
+
+      mouseVel.multiplyScalar(0.85);
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
