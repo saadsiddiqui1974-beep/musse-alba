@@ -202,8 +202,9 @@
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     import { MeshSurfaceSampler } from 'three/addons/math/MeshSurfaceSampler.js';
 
-    const PARTICLE_COUNT = window.innerWidth < 768 ? 55000 : 125000;
-    const AMBIENT_COUNT = 7000;
+    // Keep startup light on mid-range laptops and phones.
+    const PARTICLE_COUNT = window.innerWidth < 768 ? 12000 : 28000;
+    const AMBIENT_COUNT = 1400;
     const container = document.getElementById('canvas-container');
     const dropHint = document.getElementById('drop-hint');
     const glbInput = document.getElementById('glb-input');
