@@ -327,19 +327,24 @@
       const normals = new Float32Array(PARTICLE_COUNT * 3), seedAttr = new Float32Array(PARTICLE_COUNT);
       seeds = new Float32Array(PARTICLE_COUNT * 3);
 
-      const samplers = meshes.map((m) => new MeshSurfaceSampler(m).build());
-      const tempPos = new THREE.Vector3(), tempNorm = new THREE.Vector3(), normalMat = new THREE.Matrix3();
+      // Precompute each mesh's normal matrix once instead of recalculating it per particle.
+      const samplers = meshes.map((mesh) => ({
+        mesh,
+        sampler: new MeshSurfaceSampler(mesh).build(),
+        normalMatrix: new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld)
+      }));
+      const tempPos = new THREE.Vector3(), tempNorm = new THREE.Vector3();
 
       let i = 0, attempts = 0;
       const maxAttempts = PARTICLE_COUNT * 20;
       while (i < PARTICLE_COUNT && attempts < maxAttempts) {
         attempts++;
-        const idx = attempts % samplers.length, mesh = meshes[idx];
-        samplers[idx].sample(tempPos, tempNorm);
+        const sample = samplers[attempts % samplers.length];
+        const mesh = sample.mesh;
+        sample.sampler.sample(tempPos, tempNorm);
         tempPos.applyMatrix4(mesh.matrixWorld).sub(center).multiplyScalar(scale);
         if (tempPos.y < clipY) continue;
-        normalMat.getNormalMatrix(mesh.matrixWorld);
-        tempNorm.applyMatrix3(normalMat).normalize();
+        tempNorm.applyMatrix3(sample.normalMatrix).normalize();
 
         const i3 = i * 3;
         positions[i3] = basePositions[i3] = tempPos.x;
@@ -365,12 +370,12 @@
       const maxAmbientAttempts = AMBIENT_COUNT * 100;
       while (a < AMBIENT_COUNT && aAttempts < maxAmbientAttempts) {
         aAttempts++;
-        const idx = aAttempts % samplers.length, mesh = meshes[idx];
-        samplers[idx].sample(tempPos, tempNorm);
+        const sample = samplers[aAttempts % samplers.length];
+        const mesh = sample.mesh;
+        sample.sampler.sample(tempPos, tempNorm);
         tempPos.applyMatrix4(mesh.matrixWorld).sub(center).multiplyScalar(scale);
         if (!(tempPos.x > 0.16 && tempPos.y > -0.18 && tempPos.y < 0.44)) continue;
-        normalMat.getNormalMatrix(mesh.matrixWorld);
-        tempNorm.applyMatrix3(normalMat).normalize();
+        tempNorm.applyMatrix3(sample.normalMatrix).normalize();
 
         const a3 = a * 3;
         ambientOriginPos[a3] = tempPos.x;
