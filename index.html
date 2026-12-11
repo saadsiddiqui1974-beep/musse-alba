@@ -120,10 +120,22 @@
     }
     @media(prefers-reduced-motion:reduce) { html { scroll-behavior:auto; } *,*:before,*:after { transition:none!important; } }
 
+
+    #loading-screen { position:fixed; inset:0; z-index:9; display:grid; place-content:center; justify-items:center; gap:14px; background:radial-gradient(circle at 50% 45%,#211b15 0%,#080808 58%); transition:opacity .6s ease,visibility .6s ease; pointer-events:none; }
+    #loading-screen.loaded { opacity:0; visibility:hidden; }
+    #loading-screen.error { opacity:0; visibility:hidden; }
+    #loading-label { color:#c8b69d; font-size:10px; letter-spacing:.2em; text-transform:uppercase; }
+    .loading-track { width:150px; height:1px; background:#ffffff25; overflow:hidden; }
+    #loading-progress { width:0; height:100%; background:#d6c1a1; transition:width .2s ease; }
+
   </style>
 </head>
 <body id="top">
   <div id="canvas-container"></div>
+  <div id="loading-screen" aria-live="polite">
+    <div id="loading-label">Loading sculpture</div>
+    <div class="loading-track"><div id="loading-progress"></div></div>
+  </div>
   <div class="ui-overlay">
     <header class="navbar">
       <a href="#" class="brand">Musée Alba</a>
@@ -190,8 +202,8 @@
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     import { MeshSurfaceSampler } from 'three/addons/math/MeshSurfaceSampler.js';
 
-    const PARTICLE_COUNT = window.innerWidth < 768 ? 180000 : 450000;
-    const AMBIENT_COUNT = 26000;
+    const PARTICLE_COUNT = window.innerWidth < 768 ? 55000 : 125000;
+    const AMBIENT_COUNT = 7000;
     const container = document.getElementById('canvas-container');
     const dropHint = document.getElementById('drop-hint');
     const glbInput = document.getElementById('glb-input');
@@ -378,23 +390,11 @@
         ambientStrands[a] = strand;
         ambientSeedAttr[a] = seed;
 
-        let px = tempPos.x, py = tempPos.y, pz = tempPos.z;
-        const warmupSteps = Math.floor(life / speed);
-        for (let s = 0; s < warmupSteps; s++) {
-          const nx = px * 2.2 + strand * 1.7;
-          const ny = py * 2.2;
-          const swirl = Math.sin(nx * 1.9 + Math.cos(ny * 2.1));
-          px += (0.0038 + Math.cos(ny * 2.4 + swirl) * 0.0028) + (seed - 0.5) * 0.0006;
-          py += (0.0011 + Math.sin(nx * 2.5 + swirl) * 0.0036) + (strand - 1) * 0.0005 + (seed - 0.5) * 0.0006;
-          pz += Math.cos(nx * 1.6 - ny * 1.8) * 0.0024 + (seed - 0.5) * 0.0006;
-          if (px > tempPos.x + 1.05) {
-            px = tempPos.x; py = tempPos.y; pz = tempPos.z;
-          }
-        }
-        ambientPositions[a3] = px;
-        ambientPositions[a3 + 1] = py;
-        ambientPositions[a3 + 2] = pz;
-        ambientAlphas[a] = smoothstep(0.0, 0.15, life) * (1.0 - smoothstep(0.35, 1.0, life));
+        // Start ambient particles at their source. They animate into the scene after the sculpture appears.
+        ambientPositions[a3] = tempPos.x;
+        ambientPositions[a3 + 1] = tempPos.y;
+        ambientPositions[a3 + 2] = tempPos.z;
+        ambientAlphas[a] = 0;
         a++;
       }
       ambientCount = a;
@@ -460,12 +460,17 @@
       bustGroup.add(ambientPointsMesh);
 
       dropHint.style.display = 'none';
+      const loadingScreen = document.getElementById('loading-screen');
+      if (loadingScreen) {
+        loadingScreen.classList.add('loaded');
+        window.setTimeout(() => loadingScreen.remove(), 700);
+      }
     }
 
     document.getElementById('year').textContent = new Date().getFullYear();
     const loader = new GLTFLoader();
     loader.load('./statue.glb', (g) => buildParticlesFromScene(g.scene), undefined, () => { dropHint.style.display = 'block'; });
-    function loadFile(file) { const url = URL.createObjectURL(file); loader.load(url, (g) => { buildParticlesFromScene(g.scene); URL.revokeObjectURL(url); }); }
+    function loadFile(file) { const url = URL.createObjectURL(file); loader.load(url, (g) => { buildParticlesFromScene(g.scene); URL.revokeObjectURL(url); }, undefined, () => URL.revokeObjectURL(url)); }
     glbInput.addEventListener('change', (e) => { if (e.target.files[0]) loadFile(e.target.files[0]); });
     window.addEventListener('dragover', (e) => e.preventDefault());
     window.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]); });
