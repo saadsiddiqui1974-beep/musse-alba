@@ -205,7 +205,7 @@
     import { MeshSurfaceSampler } from 'three/addons/math/MeshSurfaceSampler.js';
 
     // Keep startup light on mid-range laptops and phones.
-    const PARTICLE_COUNT = window.innerWidth < 768 ? 4500 : 9000;
+    const PARTICLE_COUNT = window.innerWidth < 768 ? 14000 : 35000;
     const AMBIENT_COUNT = 500;
     const container = document.getElementById('canvas-container');
     const dropHint = document.getElementById('drop-hint');
@@ -223,6 +223,7 @@
     scene.add(bustGroup);
 
     let pointsMesh = null, occluderGroup = null, occluderMaterial = null;
+    let activeParticleCount = 0;
     let basePositions = null, velocities = null, seeds = null, posAttr = null;
     let ambientPointsMesh = null, ambientOriginPos = null, ambientLife = null, ambientSpeed = null, ambientSeeds = null, ambientStrands = null;
     let ambientPosAttr = null, ambientAlphaAttr = null, ambientCount = 0;
@@ -339,8 +340,9 @@
       const tempPos = new THREE.Vector3(), tempNorm = new THREE.Vector3();
 
       let i = 0, attempts = 0;
-      const maxAttempts = PARTICLE_COUNT * 8;
-      while (i < PARTICLE_COUNT && attempts < maxAttempts) {
+      const initialParticleCount = Math.min(PARTICLE_COUNT, window.innerWidth < 768 ? 2500 : 4000);
+      const maxAttempts = PARTICLE_COUNT * 12;
+      while (i < initialParticleCount && attempts < initialParticleCount * 12) {
         attempts++;
         const sample = samplers[attempts % samplers.length];
         const mesh = sample.mesh;
@@ -440,15 +442,56 @@
       const geometry = new THREE.BufferGeometry();
       posAttr = new THREE.BufferAttribute(positions, 3);
       geometry.setAttribute('position', posAttr);
-      geometry.setAttribute('aBasePos', new THREE.BufferAttribute(basePositions, 3));
-      geometry.setAttribute('aNormal', new THREE.BufferAttribute(normals, 3));
-      geometry.setAttribute('aSeed', new THREE.BufferAttribute(seedAttr, 1));
+      const baseAttr = new THREE.BufferAttribute(basePositions, 3);
+      const normalAttr = new THREE.BufferAttribute(normals, 3);
+      const seedBufferAttr = new THREE.BufferAttribute(seedAttr, 1);
+      geometry.setAttribute('aBasePos', baseAttr);
+      geometry.setAttribute('aNormal', normalAttr);
+      geometry.setAttribute('aSeed', seedBufferAttr);
+      geometry.setDrawRange(0, i);
+      activeParticleCount = i;
       pointsMesh = new THREE.Points(geometry, new THREE.ShaderMaterial({
         vertexShader, fragmentShader,
         uniforms: { uPixelRatio: { value: getPixelRatio() } },
         transparent: true, depthTest: true, depthWrite: false, blending: THREE.NormalBlending
       }));
       bustGroup.add(pointsMesh);
+
+      // Continue filling the preallocated buffers in small batches so the first
+      // visible sculpture appears quickly without blocking the main thread.
+      if (i < PARTICLE_COUNT) {
+        const fillParticleBatch = () => {
+          const batchStart = i;
+          const attemptLimit = Math.min(maxAttempts, attempts + 2600);
+          while (i < PARTICLE_COUNT && attempts < attemptLimit) {
+            attempts++;
+            const sample = samplers[attempts % samplers.length];
+            sample.sampler.sample(tempPos, tempNorm);
+            tempPos.applyMatrix4(sample.mesh.matrixWorld).sub(center).multiplyScalar(scale);
+            if (tempPos.y < clipY) continue;
+            tempNorm.applyMatrix3(sample.normalMatrix).normalize();
+            const i3 = i * 3;
+            positions[i3] = basePositions[i3] = tempPos.x;
+            positions[i3 + 1] = basePositions[i3 + 1] = tempPos.y;
+            positions[i3 + 2] = basePositions[i3 + 2] = tempPos.z;
+            normals[i3] = tempNorm.x; normals[i3 + 1] = tempNorm.y; normals[i3 + 2] = tempNorm.z;
+            seeds[i3] = Math.random(); seeds[i3 + 1] = Math.random(); seeds[i3 + 2] = Math.random();
+            seedAttr[i] = Math.random();
+            i++;
+          }
+          if (i > batchStart) {
+            const first3 = batchStart * 3, count3 = (i - batchStart) * 3;
+            posAttr.addUpdateRange(first3, count3); baseAttr.addUpdateRange(first3, count3);
+            normalAttr.addUpdateRange(first3, count3); seedBufferAttr.addUpdateRange(batchStart, i - batchStart);
+            posAttr.needsUpdate = true; baseAttr.needsUpdate = true;
+            normalAttr.needsUpdate = true; seedBufferAttr.needsUpdate = true;
+            geometry.setDrawRange(0, i);
+            activeParticleCount = i;
+          }
+          if (i < PARTICLE_COUNT && attempts < maxAttempts) requestAnimationFrame(fillParticleBatch);
+        };
+        requestAnimationFrame(fillParticleBatch);
+      }
 
       if (ambientPointsMesh) { bustGroup.remove(ambientPointsMesh); ambientPointsMesh.geometry.dispose(); ambientPointsMesh.material.dispose(); }
       const ambientGeometry = new THREE.BufferGeometry();
@@ -564,7 +607,7 @@
         localMouseVel.copy(mouseVel).applyQuaternion(invQuat.copy(bustGroup.quaternion).invert());
         const radius = window.innerWidth < 768 ? 0.30 : 0.24, radiusSq = radius * radius;
         const pos = posAttr.array, mx = localMouse.x, my = localMouse.y;
-        for (let i = 0; i < PARTICLE_COUNT; i++) {
+        for (let i = 0; i < activeParticleCount; i++) {
           const i3 = i * 3;
           let px = pos[i3], py = pos[i3 + 1], pz = pos[i3 + 2];
           if (pointerActive && Math.abs(px - mx) < radius && Math.abs(py - my) < radius) {
