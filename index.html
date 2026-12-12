@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Musée Alba — Nothing is set in stone</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://unpkg.com" crossorigin />
+  <link rel="preload" href="./statue.glb" as="fetch" crossorigin />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Inter:wght@400;500&display=swap" rel="stylesheet" />
   <style>
@@ -203,13 +205,13 @@
     import { MeshSurfaceSampler } from 'three/addons/math/MeshSurfaceSampler.js';
 
     // Keep startup light on mid-range laptops and phones.
-    const PARTICLE_COUNT = window.innerWidth < 768 ? 12000 : 28000;
-    const AMBIENT_COUNT = 1400;
+    const PARTICLE_COUNT = window.innerWidth < 768 ? 4500 : 9000;
+    const AMBIENT_COUNT = 500;
     const container = document.getElementById('canvas-container');
     const dropHint = document.getElementById('drop-hint');
     const glbInput = document.getElementById('glb-input');
 
-    const getPixelRatio = () => Math.min(window.devicePixelRatio, window.innerWidth < 768 ? 1.75 : 2);
+    const getPixelRatio = () => Math.min(window.devicePixelRatio || 1, window.innerWidth < 768 ? 1.2 : 1.45);
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
 
@@ -337,7 +339,7 @@
       const tempPos = new THREE.Vector3(), tempNorm = new THREE.Vector3();
 
       let i = 0, attempts = 0;
-      const maxAttempts = PARTICLE_COUNT * 20;
+      const maxAttempts = PARTICLE_COUNT * 8;
       while (i < PARTICLE_COUNT && attempts < maxAttempts) {
         attempts++;
         const sample = samplers[attempts % samplers.length];
@@ -368,7 +370,7 @@
       ambientStrands = new Uint8Array(AMBIENT_COUNT);
 
       let a = 0, aAttempts = 0;
-      const maxAmbientAttempts = AMBIENT_COUNT * 100;
+      const maxAmbientAttempts = AMBIENT_COUNT * 20;
       while (a < AMBIENT_COUNT && aAttempts < maxAmbientAttempts) {
         aAttempts++;
         const sample = samplers[aAttempts % samplers.length];
@@ -475,7 +477,17 @@
 
     document.getElementById('year').textContent = new Date().getFullYear();
     const loader = new GLTFLoader();
-    loader.load('./statue.glb', (g) => buildParticlesFromScene(g.scene), undefined, () => { dropHint.style.display = 'block'; });
+    loader.load('./statue.glb', (g) => buildParticlesFromScene(g.scene), (xhr) => {
+      const progress = xhr.total ? Math.round((xhr.loaded / xhr.total) * 100) : 0;
+      const bar = document.getElementById('loading-progress');
+      const label = document.getElementById('loading-label');
+      if (bar && xhr.total) bar.style.width = progress + '%';
+      if (label) label.textContent = xhr.total ? 'Loading sculpture · ' + progress + '%' : 'Loading sculpture';
+    }, () => {
+      const loadingScreen = document.getElementById('loading-screen');
+      if (loadingScreen) loadingScreen.classList.add('error');
+      dropHint.style.display = 'block';
+    });
     function loadFile(file) { const url = URL.createObjectURL(file); loader.load(url, (g) => { buildParticlesFromScene(g.scene); URL.revokeObjectURL(url); }, undefined, () => URL.revokeObjectURL(url)); }
     glbInput.addEventListener('change', (e) => { if (e.target.files[0]) loadFile(e.target.files[0]); });
     window.addEventListener('dragover', (e) => e.preventDefault());
